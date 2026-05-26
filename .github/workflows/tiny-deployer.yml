@@ -1,0 +1,87 @@
+# Build the two images, push to GHCR, and trigger a tiny-deployer rollout.
+# Pairs with tiny-deployer-compose.yml at the repo root.
+#
+# Repo secrets needed:
+#   TINY_WEBHOOK_URL
+#   TINY_WEBHOOK_SECRET
+
+on:
+  push:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # GHCR rejects mixed-case repository paths. Lowercase once for reuse.
+      - name: Compute lowercase image base
+        run: echo "IMG_BASE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Build & push web image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: true
+          tags: ${{ env.IMG_BASE }}/web:${{ github.sha }}
+
+      - name: Build & push api image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: true
+          tags: ${{ env.IMG_BASE }}/api:${{ github.sha }}
+
+      - name: Deploy via tiny-deployer
+        env:
+          URL:    ${{ secrets.TINY_WEBHOOK_URL }}
+          SECRET: ${{ secrets.TINY_WEBHOOK_SECRET }}
+        run: |
+          set -euo pipefail
+          COMPOSE=$(cat tiny-deployer-compose.yml)
+          BODY=$(jq -nc \
+            --arg c "$GITHUB_SHA" \
+            --arg w "${IMG_BASE}/web:${GITHUB_SHA}" \
+            --arg a "${IMG_BASE}/api:${GITHUB_SHA}" \
+            --arg y "$COMPOSE" \
+            '{commit:$c, images:{web:$w, api:$a}, compose:$y}')
+          TS=$(date +%s)
+          SIG=$(printf '%s' "$TS.$BODY" | openssl dgst -sha256 -hmac "$SECRET" -hex | awk '{print $2}')
+
+          # Deployer streams "[phase] msg" lines as the deploy progresses. The
+          # last line is "[ok] ..." on success or "[failed] ..." on failure.
+          # `-N` disables curl's output buffering so we see lines in real time.
+          LOG=$(mktemp)
+          curl -fsS -N -X POST "$URL" \
+            -H "X-Tiny-Timestamp: $TS" \
+            -H "X-Tiny-Signature: sha256=$SIG" \
+            -H "Content-Type: application/json" \
+            --data "$BODY" \
+          | tee "$LOG"
+
+          # Strict: only an explicit "[ok] ..." final line is a success. Anything
+          # else (a [failed] summary, a truncated stream from a daemon crash, an
+          # unknown trailer) is treated as failure, so a real human checks the log.
+          LAST=$(tail -n 1 "$LOG")
+          case "$LAST" in
+            '[ok] '*)
+              ;;
+            '[failed] '*)
+              echo "::error::Deploy failed — see streamed log above"
+              exit 1
+              ;;
+            *)
+              echo "::error::Deploy log ended unexpectedly (no [ok]/[failed] marker). Last line: ${LAST:-<empty>}"
+              exit 1
+              ;;
+          esac

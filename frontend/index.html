@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <link rel="icon" href="stack-of-books.png">
+
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <!-- Warm up TLS to Google Maps origins so the embed iframe on Home loads
+         faster. Hints fire during HTML parsing, in parallel with the JS bundle. -->
+    <link rel="preconnect" href="https://www.google.com" crossorigin>
+    <link rel="preconnect" href="https://maps.googleapis.com" crossorigin>
+    <link rel="preconnect" href="https://maps.gstatic.com" crossorigin>
+
+    <title>Bookstore</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <!-- Runtime config (window.__ENV__). Loaded before the app bundle so
+         src/utils/env.ts sees populated values. In dev: served from
+         public/env.js; in Docker: overwritten by /docker-entrypoint.d/40-env.sh. -->
+    <script src="/env.js"></script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

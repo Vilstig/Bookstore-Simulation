@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+.git/
+.idea/
+.vscode/
+README.md
+# Per-developer runtime config — entrypoint regenerates env.js at container start,
+# so a dev's local copy must not get baked into the image.
+public/env.js
